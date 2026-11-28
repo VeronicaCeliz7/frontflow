@@ -12,17 +12,51 @@ const API_URL = `${import.meta.env.VITE_API_URL || 'http://localhost:3001'}/api`
 // Clase unificada para todos los inputs (con soporte oscuro)
 const inputClassName = "w-full px-4 py-2 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition-colors";
 
+// Catálogo cerrado de títulos según la categoría seleccionada
+const TITULOS_POR_CATEGORIA: Record<string, string[]> = {
+  bache: [
+    'Bache en calzada',
+    'Bache profundo o peligroso',
+    'Hundimiento de pavimento',
+  ],
+  semaforo: [
+    'Semáforo apagado o sin luz',
+    'Semáforo intermitente o desincronizado',
+    'Semáforo dañado o caído',
+  ],
+  iluminacion: [
+    'Luminaria apagada en vía pública',
+    'Luminaria parpadeando',
+    'Poste de luz dañado o inclinado',
+  ],
+  basura: [
+    'Microbasural o acumulación de residuos',
+    'Contenedor desbordado o dañado',
+    'Restos de poda o escombros en la vía',
+  ],
+  seguridad: [
+    'Falta de control o situación insegura',
+    'Iluminación deficiente en zona conflictiva',
+    'Alarma o cámara fuera de servicio',
+  ],
+  otros: [
+    'Incidente general en vía pública',
+    'Observación de espacio público',
+    'Consulta o reporte adicional',
+  ],
+};
+
 const CrearReporteScreen = () => {
   const navigate = useNavigate();
   const { getToken } = useAuth();
-  
+
   const [formData, setFormData] = useState({
-    titulo: '',
     columna_unica: '',
     observaciones: '',
   });
-  
+
   const [categoria, setCategoria] = useState('');
+  const [titulo, setTitulo] = useState('');
   const [ubicacion, setUbicacion] = useState<Ubicacion | null>(null);
   const [direccionManual, setDireccionManual] = useState('');
   const [archivoUrl, setArchivoUrl] = useState('');
@@ -31,53 +65,58 @@ const CrearReporteScreen = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const handleCategoriaChange = (nuevaCategoria: string) => {
+    setCategoria(nuevaCategoria);
+    setTitulo('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     console.log('🔥 HANDLE SUBMIT EJECUTADO');
-    if (!formData.titulo.trim()) {
-      setError('El título es obligatorio');
+    if (!titulo.trim()) {
+      setError('Seleccioná un título');
       return;
     }
-    
+
     if (!categoria) {
       setError('Selecciona una categoría');
       return;
     }
-    
+
     if (!formData.columna_unica.trim()) {
       setError('Describe el incidente');
       return;
     }
-    
+
     if (!ubicacion) {
       setError('La ubicación es obligatoria. Usá el GPS o hacé clic en el mapa');
       return;
     }
-    
+
     if (!direccionManual.trim()) {
       setError('La dirección es obligatoria');
       return;
     }
-    if (!archivoUrl || !archivoPublicId || !archivoTipo) {
-  setError('Es obligatorio adjuntar una foto o video. Esperá a que termine de cargarse antes de enviar.');
-  return;
 
+    if (!archivoUrl || !archivoPublicId || !archivoTipo) {
+      setError('Es obligatorio adjuntar una foto o video. Esperá a que termine de cargarse antes de enviar.');
+      return;
     }
-    
+
     setIsSubmitting(true);
     setError('');
-    
+
     const direccionFinal = direccionManual.trim();
     const latitudFinal = ubicacion?.coordenadas?.lat || 0;
     const longitudFinal = ubicacion?.coordenadas?.lng || 0;
-    
+
     try {
       const token = await getToken();
-      
+
       if (!token) throw new Error('No se pudo obtener el token');
-      
+
       const datos = {
-        titulo: formData.titulo.trim(),
+        titulo: titulo.trim(),
         categoria: categoria,
         columna_unica: formData.columna_unica.trim(),
         direccion: direccionFinal,
@@ -89,8 +128,8 @@ const CrearReporteScreen = () => {
         archivo_tipo: archivoTipo,
       };
 
-        console.log('🚀 ENVIANDO REPORTE A:', `${API_URL}/reportes`)
-        console.log('📦 DATOS REPORTE:', datos)
+      console.log('🚀 ENVIANDO REPORTE A:', `${API_URL}/reportes`);
+      console.log('📦 DATOS REPORTE:', datos);
 
       await axios.post(`${API_URL}/reportes`, datos, {
         headers: {
@@ -98,7 +137,7 @@ const CrearReporteScreen = () => {
           'Content-Type': 'application/json'
         }
       });
-      
+
       navigate('/');
     } catch (err: any) {
       console.error('Error:', err);
@@ -140,16 +179,16 @@ const CrearReporteScreen = () => {
           Contanos qué está pasando en tu ciudad
         </p>
       </div>
-      
+
       {error && (
         <div className="mb-6 p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-md text-red-600 dark:text-red-400 text-sm">
           {error}
         </div>
       )}
-      
+
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          
+
           <div className="space-y-5">
             {/* Selector de categoría */}
             <div>
@@ -158,7 +197,7 @@ const CrearReporteScreen = () => {
               </label>
               <select
                 value={categoria}
-                onChange={(e) => setCategoria(e.target.value)}
+                onChange={(e) => handleCategoriaChange(e.target.value)}
                 className={inputClassName + " appearance-none cursor-pointer"}
                 style={{
                   backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%236B7280'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E")`,
@@ -177,20 +216,35 @@ const CrearReporteScreen = () => {
               </select>
             </div>
 
-            {/* Título */}
+            {/* Título por selección vinculada a categoría */}
             <div>
               <label className="block text-gray-700 dark:text-gray-300 font-medium mb-1">
                 Título del incidente *
               </label>
-              <input
-                type="text"
-                value={formData.titulo}
-                onChange={(e) => setFormData({...formData, titulo: e.target.value})}
-                className={inputClassName}
-                placeholder="Ej: Bache en la calle Principal"
-              />
+              <select
+                value={titulo}
+                onChange={(e) => setTitulo(e.target.value)}
+                disabled={!categoria}
+                className={inputClassName + " appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"}
+                style={{
+                  backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%236B7280'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E")`,
+                  backgroundRepeat: 'no-repeat',
+                  backgroundPosition: 'right 1rem center',
+                  backgroundSize: '1rem'
+                }}
+                required
+              >
+                <option value="" disabled>
+                  {categoria ? '─── Seleccionar título ───' : '─── Primero elegí una categoría ───'}
+                </option>
+                {(TITULOS_POR_CATEGORIA[categoria] || []).map((opcionTitulo) => (
+                  <option key={opcionTitulo} value={opcionTitulo}>
+                    {opcionTitulo}
+                  </option>
+                ))}
+              </select>
             </div>
-            
+
             {/* Descripción */}
             <div>
               <label className="block text-gray-700 dark:text-gray-300 font-medium mb-1">
@@ -204,7 +258,7 @@ const CrearReporteScreen = () => {
                 rows={3}
               />
             </div>
-            
+
             {/* Observaciones */}
             <div>
               <label className="block text-gray-700 dark:text-gray-300 font-medium mb-1">
@@ -218,7 +272,7 @@ const CrearReporteScreen = () => {
                 rows={2}
               />
             </div>
-            
+
             {/* Fecha y hora - automática */}
             <div>
               <label className="block text-gray-700 dark:text-gray-300 font-medium mb-1">
@@ -231,7 +285,7 @@ const CrearReporteScreen = () => {
                 </p>
               </div>
             </div>
-            
+
             {/* Subida de archivos */}
             <div>
               <label className="block text-gray-700 dark:text-gray-300 font-medium mb-1">
@@ -239,24 +293,24 @@ const CrearReporteScreen = () => {
               </label>
               <FileUpload
                 onFileUploaded={(url, publicId, tipo) => {
-                   console.log('ARCHIVO SUBIDO:', { url, publicId, tipo });
+                  console.log('ARCHIVO SUBIDO:', { url, publicId, tipo });
 
-                   setArchivoUrl(url);
-                   setArchivoPublicId(publicId);
-                   setArchivoTipo(tipo);
-                   setError('');
+                  setArchivoUrl(url);
+                  setArchivoPublicId(publicId);
+                  setArchivoTipo(tipo);
+                  setError('');
                 }}
                 onError={setError}
-               />
+              />
 
-               {archivoUrl && (
-                 <div className="mt-2 p-2 bg-green-50 border border-green-200 rounded-md text-green-700 text-sm">
-                    ✅ Archivo cargado correctamente
-                 </div>
-               )}
+              {archivoUrl && (
+                <div className="mt-2 p-2 bg-green-50 border border-green-200 rounded-md text-green-700 text-sm">
+                  ✅ Archivo cargado correctamente
+                </div>
+              )}
             </div>
           </div>
-          
+
           {/* Columna derecha - Mapa + Dirección manual */}
           <div className="space-y-5">
             <div>
@@ -297,7 +351,7 @@ const CrearReporteScreen = () => {
             </div>
           </div>
         </div>
-        
+
         <div className="flex gap-3 pt-4">
           <button
             type="button"
