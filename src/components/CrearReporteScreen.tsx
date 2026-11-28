@@ -6,6 +6,7 @@ import MapaIncidente from './MapaIncidente';
 import FileUpload from './FileUpload';
 import { Ubicacion } from '../types/reporte';
 import UrbanFlowLogo from './UrbanFlowLogo';
+import { CIUDAD_CONFIG } from '../config/ciudadConfig';
 
 const API_URL = `${import.meta.env.VITE_API_URL || 'http://localhost:3001'}/api`;
 
@@ -58,7 +59,10 @@ const CrearReporteScreen = () => {
   const [categoria, setCategoria] = useState('');
   const [titulo, setTitulo] = useState('');
   const [ubicacion, setUbicacion] = useState<Ubicacion | null>(null);
+  const [coordenadasExternas, setCoordenadasExternas] = useState<{ lat: number; lng: number } | null>(null);
   const [direccionManual, setDireccionManual] = useState('');
+  const [ultimaDireccionBuscada, setUltimaDireccionBuscada] = useState('');
+  const [buscandoDireccion, setBuscandoDireccion] = useState(false);
   const [archivoUrl, setArchivoUrl] = useState('');
   const [archivoPublicId, setArchivoPublicId] = useState('');
   const [archivoTipo, setArchivoTipo] = useState<'image' | 'video' | ''>('');
@@ -68,6 +72,73 @@ const CrearReporteScreen = () => {
   const handleCategoriaChange = (nuevaCategoria: string) => {
     setCategoria(nuevaCategoria);
     setTitulo('');
+  };
+
+  // Mapa / GPS -> Dirección
+  const handleUbicacionDesdeMapa = (nuevaUbicacion: Ubicacion) => {
+    setUbicacion(nuevaUbicacion);
+    if (nuevaUbicacion?.direccion) {
+      setDireccionManual(nuevaUbicacion.direccion);
+      setUltimaDireccionBuscada(nuevaUbicacion.direccion);
+    }
+  };
+
+  // Dirección -> Mapa (acotado estrictamente a la ciudad configurada del cliente)
+  const buscarCoordenadasPorDireccion = async (textoDireccion: string) => {
+    const limpia = textoDireccion.trim();
+    if (!limpia || limpia === ultimaDireccionBuscada) return;
+
+    setBuscandoDireccion(true);
+    try {
+      const { nombre, provincia, pais, viewbox } = CIUDAD_CONFIG;
+      const yaTieneCiudad = new RegExp(`${nombre}|${provincia}`, 'i').test(limpia);
+
+      const construirUrl = (texto: string) => {
+        const q = encodeURIComponent(
+          yaTieneCiudad ? `${texto}, ${pais}` : `${texto}, ${nombre}, ${provincia}, ${pais}`
+        );
+        return `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${q}&viewbox=${viewbox}&bounded=1&limit=1&accept-language=es`;
+      };
+
+      const consultarNominatim = async (texto: string) => {
+        const resp = await fetch(construirUrl(texto), {
+          headers: { 'Accept': 'application/json' },
+        });
+        if (!resp.ok) return null;
+        const resultados = await resp.json();
+        return Array.isArray(resultados) && resultados.length > 0 ? resultados[0] : null;
+      };
+
+      // 1° intento: dirección completa (con altura/número) dentro de la ciudad del cliente
+      let encontrado = await consultarNominatim(limpia);
+
+      // 2° intento (respaldo): si no encontró la altura exacta, busca solo la calle en la ciudad
+      if (!encontrado) {
+        const sinNumero = limpia.replace(/\b\d+\b/g, '').replace(/\s+/g, ' ').trim();
+        if (sinNumero && sinNumero !== limpia) {
+          encontrado = await consultarNominatim(sinNumero);
+        }
+      }
+
+      if (encontrado) {
+        const lat = parseFloat(encontrado.lat);
+        const lng = parseFloat(encontrado.lon);
+
+        if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+          const coords = { lat, lng };
+          setCoordenadasExternas(coords);
+          setUbicacion({
+            direccion: limpia,
+            coordenadas: coords,
+          });
+          setUltimaDireccionBuscada(limpia);
+        }
+      }
+    } catch (err) {
+      console.error('Error buscando dirección en mapa:', err);
+    } finally {
+      setBuscandoDireccion(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -311,13 +382,17 @@ const CrearReporteScreen = () => {
             </div>
           </div>
 
-          {/* Columna derecha - Mapa + Dirección manual */}
+          {/* Columna derecha - Mapa + Dirección sincronizada */}
           <div className="space-y-5">
             <div>
               <label className="block text-gray-700 dark:text-gray-300 font-medium mb-1">
                 📍 Ubicación en el mapa * (obligatorio)
               </label>
-              <MapaIncidente onUbicacionChange={setUbicacion} categoria={categoria} />
+              <MapaIncidente
+                onUbicacionChange={handleUbicacionDesdeMapa}
+                coordenadasExternas={coordenadasExternas}
+                categoria={categoria}
+              />
               {ubicacion && (
                 <div className="mt-2 p-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md">
                   <p className="text-gray-600 dark:text-gray-300 text-sm">✅ Ubicación seleccionada</p>
@@ -332,21 +407,32 @@ const CrearReporteScreen = () => {
               )}
             </div>
 
-            {/* Dirección escrita por el usuario */}
+            {/* Dirección escrita o sincronizada con el mapa */}
             <div>
               <label className="block text-gray-700 dark:text-gray-300 font-medium mb-1">
                 📝 Dirección *
               </label>
-              <input
-                type="text"
-                value={direccionManual}
-                onChange={(e) => setDireccionManual(e.target.value)}
-                className={inputClassName}
-                placeholder="Ej: Av. Libertador 3000, o 'Descampado - Ruta 8 km 42'"
-                required
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={direccionManual}
+                  onChange={(e) => setDireccionManual(e.target.value)}
+                  onBlur={() => buscarCoordenadasPorDireccion(direccionManual)}
+                  className={inputClassName}
+                  placeholder="Ej: Av. Libertador 3000, o 'Descampado - Ruta 8 km 42'"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => buscarCoordenadasPorDireccion(direccionManual)}
+                  disabled={buscandoDireccion || !direccionManual.trim()}
+                  className="px-4 py-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 font-medium rounded-md border border-gray-300 dark:border-gray-700 transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  {buscandoDireccion ? 'Buscando...' : 'Ubicar en mapa'}
+                </button>
+              </div>
               <p className="text-gray-400 dark:text-gray-500 text-xs mt-1">
-                Escribí la dirección exacta o una referencia clara del lugar
+                Si tocás el mapa o el GPS se completa la dirección; si escribís una dirección, podés ubicarla en el mapa
               </p>
             </div>
           </div>
