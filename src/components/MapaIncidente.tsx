@@ -1,11 +1,10 @@
-import { useState } from 'react';
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import { useEffect, useState } from 'react';
+import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import { divIcon } from 'leaflet';
 import { Ubicacion } from '../types/reporte';
 import 'leaflet/dist/leaflet.css';
 import { renderToString } from 'react-dom/server';
-
-// Función para obtener color según categoría
+import { CIUDAD_CONFIG } from '../config/ciudadConfig';
 const getColorByCategoria = (categoria: string): string => {
   switch (categoria) {
     case 'bache': return '#EF4444';
@@ -18,16 +17,15 @@ const getColorByCategoria = (categoria: string): string => {
   }
 };
 
-// Ícono personalizado del marcador
 const createCustomIcon = (color = '#3B82F6') => {
   return divIcon({
     html: renderToString(
       <div className="relative">
         <div className="relative" style={{ transform: 'translate(-8px, -28px)' }}>
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" 
-                  fill={color} 
-                  stroke="white" 
+            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
+                  fill={color}
+                  stroke="white"
                   strokeWidth="2"/>
             <circle cx="12" cy="9" r="3" fill="white"/>
           </svg>
@@ -41,24 +39,108 @@ const createCustomIcon = (color = '#3B82F6') => {
   });
 };
 
+// Centra el mapa cuando cambian las coordenadas desde afuera (ej. búsqueda por dirección)
+const CentrarMapa = ({ coords }: { coords: { lat: number; lng: number } }) => {
+  const map = useMap();
+
+  useEffect(() => {
+    map.setView([coords.lat, coords.lng], map.getZoom(), { animate: true });
+  }, [coords.lat, coords.lng, map]);
+
+  return null;
+};
+
+// Geocodificación inversa: coordenadas -> dirección legible
+const resolverDireccionDesdeCoords = async (
+  lat: number,
+  lng: number,
+  fallback: string
+): Promise<string> => {
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=es`;
+    const resp = await fetch(url, {
+      headers: {
+        'Accept': 'application/json',
+      },
+    });
+    if (!resp.ok) return fallback;
+
+    const data = await resp.json();
+    const addr = data?.address;
+
+    if (addr) {
+      const calle = addr.road || addr.pedestrian || addr.footway || addr.neighbourhood || '';
+      const numero = addr.house_number ? ` ${addr.house_number}` : '';
+      const localidad = addr.city || addr.town || addr.village || addr.municipality || addr.state || '';
+      const armada = [calle ? `${calle}${numero}` : '', localidad].filter(Boolean).join(', ');
+      if (armada) return armada;
+    }
+
+    if (typeof data?.display_name === 'string' && data.display_name.trim()) {
+      return data.display_name.split(',').slice(0, 3).join(',').trim();
+    }
+
+    return fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 interface MapaIncidenteProps {
   onUbicacionChange: (ubicacion: Ubicacion) => void;
   ubicacionInicial?: { lat: number; lng: number };
+  coordenadasExternas?: { lat: number; lng: number } | null;
   categoria?: string;
 }
 
-const MapaIncidente = ({ 
-  onUbicacionChange, 
-  ubicacionInicial, 
-  categoria = 'otros' 
+const MapaIncidente = ({
+  onUbicacionChange,
+  ubicacionInicial,
+  coordenadasExternas,
+  categoria = 'otros',
 }: MapaIncidenteProps) => {
-  const defaultCenter = { lat: -32.4075, lng: -63.2408 };
+  const defaultCenter = CIUDAD_CONFIG.centro;
   const [markerPosition, setMarkerPosition] = useState(ubicacionInicial || defaultCenter);
   const [buscando, setBuscando] = useState(false);
   const [gpsActive, setGpsActive] = useState(false);
 
+  // Sincroniza el marcador cuando se busca una dirección desde el formulario
+  useEffect(() => {
+    if (
+      coordenadasExternas &&
+      typeof coordenadasExternas.lat === 'number' &&
+      typeof coordenadasExternas.lng === 'number'
+    ) {
+      setMarkerPosition(coordenadasExternas);
+    }
+  }, [coordenadasExternas]);
+
   const markerColor = getColorByCategoria(categoria);
   const activeIcon = createCustomIcon(gpsActive ? '#10B981' : markerColor);
+
+  const notificarNuevaPosicion = async (
+    coords: { lat: number; lng: number },
+    fallbackDireccion: string
+  ) => {
+    setMarkerPosition(coords);
+    // Notifica de inmediato las coordenadas para no bloquear la UI
+    onUbicacionChange({
+      direccion: fallbackDireccion,
+      coordenadas: coords,
+    });
+
+    // Intenta completar con la dirección real por geocodificación inversa
+    const direccionResuelta = await resolverDireccionDesdeCoords(
+      coords.lat,
+      coords.lng,
+      fallbackDireccion
+    );
+
+    onUbicacionChange({
+      direccion: direccionResuelta,
+      coordenadas: coords,
+    });
+  };
 
   const obtenerMiUbicacion = () => {
     if (!navigator.geolocation) {
@@ -67,15 +149,14 @@ const MapaIncidente = ({
     }
     setBuscando(true);
     setGpsActive(true);
-    
+
     navigator.geolocation.getCurrentPosition(
-      (position) => {
+      async (position) => {
         const coords = { lat: position.coords.latitude, lng: position.coords.longitude };
-        setMarkerPosition(coords);
-        onUbicacionChange({
-          direccion: `📍 Ubicación GPS: ${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`,
-          coordenadas: coords
-        });
+        await notificarNuevaPosicion(
+          coords,
+          `📍 Ubicación GPS: ${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`
+        );
         setBuscando(false);
         setTimeout(() => setGpsActive(false), 2000);
       },
@@ -95,13 +176,9 @@ const MapaIncidente = ({
 
   const MapClickHandler = () => {
     useMapEvents({
-      click(e) {
+      async click(e) {
         const { lat, lng } = e.latlng;
-        setMarkerPosition({ lat, lng });
-        onUbicacionChange({
-          direccion: `📍 Ubicación seleccionada`,
-          coordenadas: { lat, lng }
-        });
+        await notificarNuevaPosicion({ lat, lng }, '📍 Ubicación seleccionada');
       },
     });
     return null;
@@ -139,23 +216,21 @@ const MapaIncidente = ({
           attribution='&copy; OpenStreetMap'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
-        
+
+        <CentrarMapa coords={markerPosition} />
+
         <Marker
           position={[markerPosition.lat, markerPosition.lng]}
           draggable={true}
           icon={activeIcon}
           eventHandlers={{
-            dragend: (e) => {
+            dragend: async (e) => {
               const { lat, lng } = e.target.getLatLng();
-              setMarkerPosition({ lat, lng });
-              onUbicacionChange({
-                direccion: `📍 Ubicación ajustada`,
-                coordenadas: { lat, lng }
-              });
+              await notificarNuevaPosicion({ lat, lng }, '📍 Ubicación ajustada');
             },
           }}
         />
-        
+
         <MapClickHandler />
       </MapContainer>
 
