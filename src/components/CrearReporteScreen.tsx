@@ -1,17 +1,15 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '@clerk/clerk-react';
-import axios from 'axios';
 import MapaIncidente from './MapaIncidente';
 import FileUpload from './FileUpload';
 import { Ubicacion } from '../types/reporte';
 import UrbanFlowLogo from './UrbanFlowLogo';
 import { CIUDAD_CONFIG } from '../config/ciudadConfig';
-
-const API_URL = `${import.meta.env.VITE_API_URL || 'http://localhost:3001'}/api`;
+import { useReporteApi } from '../Services/api';
 
 // Clase unificada para todos los inputs (con soporte oscuro)
-const inputClassName = "w-full px-4 py-2 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition-colors";
+const inputClassName =
+  'w-full px-4 py-2 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition-colors';
 
 // Catálogo cerrado de títulos según la categoría seleccionada
 const TITULOS_POR_CATEGORIA: Record<string, string[]> = {
@@ -49,7 +47,8 @@ const TITULOS_POR_CATEGORIA: Record<string, string[]> = {
 
 const CrearReporteScreen = () => {
   const navigate = useNavigate();
-  const { getToken } = useAuth();
+  const { crearReporte } = useReporteApi();
+  const isSubmittingRef = useRef(false);
 
   const [formData, setFormData] = useState({
     columna_unica: '',
@@ -59,7 +58,9 @@ const CrearReporteScreen = () => {
   const [categoria, setCategoria] = useState('');
   const [titulo, setTitulo] = useState('');
   const [ubicacion, setUbicacion] = useState<Ubicacion | null>(null);
-  const [coordenadasExternas, setCoordenadasExternas] = useState<{ lat: number; lng: number } | null>(null);
+  const [coordenadasExternas, setCoordenadasExternas] = useState<{ lat: number; lng: number } | null>(
+    null,
+  );
   const [direccionManual, setDireccionManual] = useState('');
   const [ultimaDireccionBuscada, setUltimaDireccionBuscada] = useState('');
   const [buscandoDireccion, setBuscandoDireccion] = useState(false);
@@ -95,14 +96,14 @@ const CrearReporteScreen = () => {
 
       const construirUrl = (texto: string) => {
         const q = encodeURIComponent(
-          yaTieneCiudad ? `${texto}, ${pais}` : `${texto}, ${nombre}, ${provincia}, ${pais}`
+          yaTieneCiudad ? `${texto}, ${pais}` : `${texto}, ${nombre}, ${provincia}, ${pais}`,
         );
         return `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${q}&viewbox=${viewbox}&bounded=1&limit=1&accept-language=es`;
       };
 
       const consultarNominatim = async (texto: string) => {
         const resp = await fetch(construirUrl(texto), {
-          headers: { 'Accept': 'application/json' },
+          headers: { Accept: 'application/json' },
         });
         if (!resp.ok) return null;
         const resultados = await resp.json();
@@ -143,7 +144,11 @@ const CrearReporteScreen = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    console.log('🔥 HANDLE SUBMIT EJECUTADO');
+
+    if (isSubmittingRef.current || isSubmitting) {
+      return;
+    }
+
     if (!titulo.trim()) {
       setError('Seleccioná un título');
       return;
@@ -170,10 +175,13 @@ const CrearReporteScreen = () => {
     }
 
     if (!archivoUrl || !archivoPublicId || !archivoTipo) {
-      setError('Es obligatorio adjuntar una foto o video. Esperá a que termine de cargarse antes de enviar.');
+      setError(
+        'Es obligatorio adjuntar una foto o video. Esperá a que termine de cargarse antes de enviar.',
+      );
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setError('');
 
@@ -182,39 +190,28 @@ const CrearReporteScreen = () => {
     const longitudFinal = ubicacion?.coordenadas?.lng || 0;
 
     try {
-      const token = await getToken();
-
-      if (!token) throw new Error('No se pudo obtener el token');
-
-      const datos = {
+      await crearReporte({
         titulo: titulo.trim(),
-        categoria: categoria,
+        categoria,
         columna_unica: formData.columna_unica.trim(),
         direccion: direccionFinal,
         latitud: latitudFinal,
         longitud: longitudFinal,
         observaciones: formData.observaciones.trim() || '',
+        fecha_hora: new Date(),
         archivo_url: archivoUrl,
         archivo_public_id: archivoPublicId,
         archivo_tipo: archivoTipo,
-      };
-
-      console.log('🚀 ENVIANDO REPORTE A:', `${API_URL}/reportes`);
-      console.log('📦 DATOS REPORTE:', datos);
-
-      await axios.post(`${API_URL}/reportes`, datos, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      } as any);
 
       navigate('/');
     } catch (err: any) {
       console.error('Error:', err);
-      const mensajeError = err.response?.data?.error || err.message || 'Error al crear el reporte';
+      const mensajeError =
+        err.response?.data?.error || err.message || 'Error al crear el reporte';
       setError(mensajeError);
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -232,11 +229,11 @@ const CrearReporteScreen = () => {
   const fechaFormateada = fechaActual.toLocaleDateString('es-AR', {
     day: '2-digit',
     month: '2-digit',
-    year: 'numeric'
+    year: 'numeric',
   });
   const horaFormateada = fechaActual.toLocaleTimeString('es-AR', {
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
   });
 
   return (
@@ -259,7 +256,6 @@ const CrearReporteScreen = () => {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
           <div className="space-y-5">
             {/* Selector de categoría */}
             <div>
@@ -269,16 +265,18 @@ const CrearReporteScreen = () => {
               <select
                 value={categoria}
                 onChange={(e) => handleCategoriaChange(e.target.value)}
-                className={inputClassName + " appearance-none cursor-pointer"}
+                className={inputClassName + ' appearance-none cursor-pointer'}
                 style={{
                   backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%236B7280'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E")`,
                   backgroundRepeat: 'no-repeat',
                   backgroundPosition: 'right 1rem center',
-                  backgroundSize: '1rem'
+                  backgroundSize: '1rem',
                 }}
                 required
               >
-                <option value="" disabled>─── Seleccionar categoría ───</option>
+                <option value="" disabled>
+                  ─── Seleccionar categoría ───
+                </option>
                 {categoriasList.map((cat) => (
                   <option key={cat.value} value={cat.value}>
                     {cat.emoji} {cat.label}
@@ -296,12 +294,15 @@ const CrearReporteScreen = () => {
                 value={titulo}
                 onChange={(e) => setTitulo(e.target.value)}
                 disabled={!categoria}
-                className={inputClassName + " appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"}
+                className={
+                  inputClassName +
+                  ' appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+                }
                 style={{
                   backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%236B7280'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E")`,
                   backgroundRepeat: 'no-repeat',
                   backgroundPosition: 'right 1rem center',
-                  backgroundSize: '1rem'
+                  backgroundSize: '1rem',
                 }}
                 required
               >
@@ -323,7 +324,7 @@ const CrearReporteScreen = () => {
               </label>
               <textarea
                 value={formData.columna_unica}
-                onChange={(e) => setFormData({...formData, columna_unica: e.target.value})}
+                onChange={(e) => setFormData({ ...formData, columna_unica: e.target.value })}
                 className={inputClassName}
                 placeholder="Describe en detalle qué está pasando..."
                 rows={3}
@@ -337,7 +338,7 @@ const CrearReporteScreen = () => {
               </label>
               <textarea
                 value={formData.observaciones}
-                onChange={(e) => setFormData({...formData, observaciones: e.target.value})}
+                onChange={(e) => setFormData({ ...formData, observaciones: e.target.value })}
                 className={inputClassName}
                 placeholder="Más detalles (opcional)..."
                 rows={2}
@@ -350,7 +351,9 @@ const CrearReporteScreen = () => {
                 📅 Fecha y hora del reporte
               </label>
               <div className="p-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md">
-                <p className="text-gray-600 dark:text-gray-300 text-sm">✅ Se registrará automáticamente al enviar</p>
+                <p className="text-gray-600 dark:text-gray-300 text-sm">
+                  ✅ Se registrará automáticamente al enviar
+                </p>
                 <p className="text-gray-400 dark:text-gray-500 text-xs mt-1">
                   📍 Fecha: {fechaFormateada} - ⏰ Hora: {horaFormateada} hs
                 </p>
@@ -364,8 +367,6 @@ const CrearReporteScreen = () => {
               </label>
               <FileUpload
                 onFileUploaded={(url, publicId, tipo) => {
-                  console.log('ARCHIVO SUBIDO:', { url, publicId, tipo });
-
                   setArchivoUrl(url);
                   setArchivoPublicId(publicId);
                   setArchivoTipo(tipo);
@@ -432,7 +433,8 @@ const CrearReporteScreen = () => {
                 </button>
               </div>
               <p className="text-gray-400 dark:text-gray-500 text-xs mt-1">
-                Si tocás el mapa o el GPS se completa la dirección; si escribís una dirección, podés ubicarla en el mapa
+                Si tocás el mapa o el GPS se completa la dirección; si escribís una dirección, podés
+                ubicarla en el mapa
               </p>
             </div>
           </div>
@@ -442,7 +444,8 @@ const CrearReporteScreen = () => {
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="px-6 py-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 font-medium rounded-md transition-colors"
+            disabled={isSubmitting}
+            className="px-6 py-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 font-medium rounded-md transition-colors disabled:opacity-50"
           >
             Cancelar
           </button>
