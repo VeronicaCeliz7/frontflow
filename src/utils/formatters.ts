@@ -6,7 +6,19 @@ export interface ChartDatum {
   value: number;
 }
 
+const CATEGORIAS_OFICIALES: Record<string, string> = {
+  bache: 'Bache',
+  semaforo: 'Semáforo',
+  iluminacion: 'Iluminación',
+  basura: 'Basura',
+  seguridad: 'Seguridad',
+  otros: 'Otros',
+};
+
 const LABELS_CONOCIDOS: Record<string, string> = {
+  // Categorías oficiales
+  ...CATEGORIAS_OFICIALES,
+
   // Estados del workflow
   reportado: 'Reportado',
   pendiente: 'Pendiente',
@@ -34,6 +46,12 @@ export function normalizeRawKey(rawKey?: string | null): string {
   return rawKey.trim().toLowerCase();
 }
 
+export function normalizeCategoriaKey(rawCategoria?: string | null): string {
+  const normalized = normalizeRawKey(rawCategoria);
+  if (normalized === 'sin_dato') return 'otros';
+  return CATEGORIAS_OFICIALES[normalized] ? normalized : 'otros';
+}
+
 export function formatDimensionLabel(rawKey?: string | null, fallbackLabel = 'Sin dato'): string {
   const normalized = normalizeRawKey(rawKey);
   if (normalized === 'sin_dato') return fallbackLabel;
@@ -54,17 +72,39 @@ export function formatDimensionLabel(rawKey?: string | null, fallbackLabel = 'Si
 
 export function adaptMongoTotals(
   items: Array<{ _id?: string | null; total?: number | null }> = [],
-  options?: { sortDesc?: boolean; limit?: number; fallbackLabel?: string }
+  options?: {
+    sortDesc?: boolean;
+    limit?: number;
+    fallbackLabel?: string;
+    dimension?: 'general' | 'categoria';
+  }
 ): ChartDatum[] {
-  const { sortDesc = true, limit, fallbackLabel = 'Sin dato' } = options || {};
+  const { sortDesc = true, limit, fallbackLabel = 'Sin dato', dimension = 'general' } = options || {};
 
-  const adapted = items.map((item) => {
-    const key = normalizeRawKey(item?._id);
-    const label = formatDimensionLabel(item?._id, fallbackLabel);
+  const acumulado = new Map<string, ChartDatum>();
+
+  for (const item of items) {
+    const key =
+      dimension === 'categoria'
+        ? normalizeCategoriaKey(item?._id)
+        : normalizeRawKey(item?._id);
+
+    const label =
+      dimension === 'categoria'
+        ? LABELS_CONOCIDOS[key] || 'Otros'
+        : formatDimensionLabel(item?._id, fallbackLabel);
+
     const value = typeof item?.total === 'number' && Number.isFinite(item.total) ? item.total : 0;
-    return { key, label, value };
-  });
 
+    const existente = acumulado.get(key);
+    if (existente) {
+      existente.value += value;
+    } else {
+      acumulado.set(key, { key, label, value });
+    }
+  }
+
+  const adapted = Array.from(acumulado.values());
   const ordered = sortDesc ? [...adapted].sort((a, b) => b.value - a.value) : adapted;
   return typeof limit === 'number' ? ordered.slice(0, limit) : ordered;
 }

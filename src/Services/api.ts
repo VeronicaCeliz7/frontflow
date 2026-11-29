@@ -1,20 +1,30 @@
 import axios from 'axios';
 import { useAuth } from '@clerk/clerk-react';
 
-const API_URL = `${import.meta.env.VITE_API_URL || 'http://localhost:3001'}/api`;
+const API_URL = `${(import.meta.env.VITE_API_URL || 'http://localhost:3001').replace(/\/+$/, '')}/api`;
+
+const apiClient = axios.create({
+  baseURL: API_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+function buildAuthHeaders(token: string | null) {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 // ============ SINCRONIZACIÓN DE USUARIO ============
 
 // Obtener el token de Clerk y sincronizar usuario con MongoDB
 export const syncUserWithBackend = async (user: any) => {
   try {
     const token = await user.getToken();
-    
-    const response = await axios.get(`${API_URL}/users/profile`, {
-      headers: {
-        Authorization: `Bearer ${token}`
-      }
+
+    const response = await apiClient.get('/users/profile', {
+      headers: buildAuthHeaders(token),
     });
-    
+
     console.log('✅ Usuario sincronizado con MongoDB:', response.data);
     return response.data;
   } catch (error) {
@@ -54,19 +64,19 @@ export interface Reporte {
   categoria_asignada_por_ia?: string;
   ia_procesado: boolean;
   estado:
-  | 'reportado'
-  | 'validacion_inicial'
-  | 'aceptado'
-  | 'asignado'
-  | 'en_proceso'
-  | 'resuelto'
-  | 'verificado'
-  | 'cerrado'
-  | 'rechazado'
-  | 'duplicado'
-  | 'informacion_insuficiente'
-  | 'fuera_de_jurisdiccion'
-  | 'pendiente';
+    | 'reportado'
+    | 'validacion_inicial'
+    | 'aceptado'
+    | 'asignado'
+    | 'en_proceso'
+    | 'resuelto'
+    | 'verificado'
+    | 'cerrado'
+    | 'rechazado'
+    | 'duplicado'
+    | 'informacion_insuficiente'
+    | 'fuera_de_jurisdiccion'
+    | 'pendiente';
   fecha_hora: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -78,36 +88,31 @@ export const useReporteApi = () => {
 
   const crearReporte = async (data: CreateReporteDto): Promise<Reporte> => {
     const token = await getToken();
-    
-    const response = await axios.post(`${API_URL}/reportes`, data, {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      }
+
+    const response = await apiClient.post('/reportes', data, {
+      headers: buildAuthHeaders(token),
     });
-    
-    if (!response.data.success) {
-      throw new Error(response.data.error);
+
+    if (!response.data?.success) {
+      throw new Error(response.data?.error || 'No se pudo crear el reporte');
     }
-    
+
     return response.data.data;
   };
 
   const obtenerMisReportes = async (): Promise<Reporte[]> => {
     const token = await getToken();
-    
-    const response = await axios.get(`${API_URL}/reportes/mis-reportes`, {
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
+
+    const response = await apiClient.get('/reportes/mis-reportes', {
+      headers: buildAuthHeaders(token),
     });
-    
-    return response.data.data || [];
+
+    return Array.isArray(response.data?.data) ? response.data.data : [];
   };
 
   const obtenerTodosReportes = async (): Promise<Reporte[]> => {
-    const response = await axios.get(`${API_URL}/reportes`);
-    return response.data.data || [];
+    const response = await apiClient.get('/reportes');
+    return Array.isArray(response.data?.data) ? response.data.data : [];
   };
 
   return {
